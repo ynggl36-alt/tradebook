@@ -24,3 +24,11 @@ jobs:
       - run: pnpm exec tsc --noEmit --incremental false
       - run: pnpm build
       - run: node tools/check-worker-assets.mjs
+  local-guard:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Synthetic local lockout helper checks
+        shell: powershell
+        run: ./tests/guard/Run.ps1
