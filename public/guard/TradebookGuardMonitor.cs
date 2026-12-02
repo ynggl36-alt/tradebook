@@ -16,7 +16,9 @@ namespace NinjaTrader.NinjaScript.AddOns
 {
     public class TradebookGuardMonitor : AddOnBase
     {
+        private readonly object lifecycleGate = new object();
         private GuardAccountFeed feed;
+        private bool terminated;
         protected override void OnStateChange()
         {
             if (State == State.SetDefaults)
@@ -24,21 +26,58 @@ namespace NinjaTrader.NinjaScript.AddOns
                 Name = "TradebookGuardMonitor";
                 Description = "Read-only local account feed for the separate Tradebook guard.";
             }
-            if (State == State.Terminated && feed != null) { feed.Dispose(); feed = null; }
+            else if (State == State.Active) StartFeed("AddOn active");
+            else if (State == State.Terminated)
+            {
+                lock (lifecycleGate) { terminated = true; StopFeed(); }
+            }
         }
         protected override void OnWindowCreated(Window window)
         {
-            if (!(window is ControlCenter) || feed != null) return;
-            try { feed = new GuardAccountFeed(); feed.Start(); }
-            catch (Exception error)
+            if (window is ControlCenter) StartFeed("Control Center created");
+        }
+        private void StartFeed(string source)
+        {
+            lock (lifecycleGate)
             {
-                if (feed != null) { feed.Dispose(); feed = null; }
-                NinjaTrader.Code.Output.Process("Tradebook guard feed unavailable: " + error.Message, PrintTo.OutputTab2);
+                if (terminated || feed != null) return;
+                ReportStartup("Starting read-only monitor: " + source);
+                try
+                {
+                    feed = new GuardAccountFeed();
+                    feed.Start();
+                    ReportStartup("Read-only monitor started. Check feed.xml for current samples; no automatic locks were enabled.");
+                }
+                catch (Exception error)
+                {
+                    try { StopFeed(); } catch { /* Preserve the original startup error. */ }
+                    ReportStartup("Monitor startup failed: " + error.ToString());
+                }
             }
         }
         protected override void OnWindowDestroyed(Window window)
         {
-            if (window is ControlCenter && feed != null) { feed.Dispose(); feed = null; }
+            if (window is ControlCenter) { lock (lifecycleGate) StopFeed(); }
+        }
+        private void StopFeed()
+        {
+            GuardAccountFeed previous = feed;
+            feed = null;
+            if (previous != null) previous.Dispose();
+        }
+        private static void ReportStartup(string message)
+        {
+            // Diagnostic only: the executor still requires its own fresh feed/process checks.
+            try
+            {
+                string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TradebookGuard");
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, "monitor-status.txt"), DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)
+                    + " | process " + Process.GetCurrentProcess().Id + Environment.NewLine + message);
+            }
+            catch { /* Output remains available when the diagnostic file cannot be written. */ }
+            try { NinjaTrader.Code.Output.Process("Tradebook guard: " + message, PrintTo.OutputTab2); }
+            catch { /* A closed Output window must not prevent monitor startup. */ }
         }
     }
 
@@ -93,7 +132,6 @@ namespace NinjaTrader.NinjaScript.AddOns
             Account.AccountStatusUpdate += OnStatus;
             Connection.ConnectionStatusUpdate += OnConnection;
             timer = new Timer(Tick, null, 0, 250);
-            NinjaTrader.Code.Output.Process("Tradebook guard feed started. This AddOn is read-only; the Windows executor is separate. " + folder, PrintTo.OutputTab2);
         }
         private static bool Connected(Account account)
         {

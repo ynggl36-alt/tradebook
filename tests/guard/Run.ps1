@@ -136,5 +136,50 @@ try {
         Add-Type -TypeDefinition ($source + [Environment]::NewLine + $stubs) -ReferencedAssemblies @('System.dll','System.Core.dll','System.Xml.dll','System.Xml.Linq.dll')
     } else { Add-Type -TypeDefinition ($source + [Environment]::NewLine + $stubs) }
     Check $true 'Read-only monitor compiles against the declared API shape (not a real NinjaTrader compile)'
+    # Exercise the actual background lifecycle with empty synthetic accounts, never the native platform.
+    # A clean CI user owns this folder; an existing desktop installation must not be touched.
+    $monitorFolder = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) 'TradebookGuard'
+    if (-not (Test-Path -LiteralPath $monitorFolder)) {
+        $monitor = $null; $blocked = $null; $lease = $null
+        $null = New-Item -ItemType Directory -Path $monitorFolder
+        try {
+            $monitor = [NinjaTrader.NinjaScript.AddOns.TradebookGuardMonitor]::new()
+            $monitor.EnterState([NinjaTrader.NinjaScript.State]::SetDefaults)
+            Check (-not (Test-Path (Join-Path $monitorFolder 'feed.xml'))) 'Defaults do not start a background feed'
+            $monitor.EnterState([NinjaTrader.NinjaScript.State]::Active)
+            $deadline = [datetime]::UtcNow.AddSeconds(5)
+            while (-not (Test-Path (Join-Path $monitorFolder 'feed.xml')) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 25 }
+            Check (Test-Path (Join-Path $monitorFolder 'feed.xml')) 'Active starts the actual feed without a window callback'
+            $status = Get-Content (Join-Path $monitorFolder 'monitor-status.txt') -Raw
+            $monitor.CreateWindow([NinjaTrader.Gui.ControlCenter]::new())
+            Check ((Get-Content (Join-Path $monitorFolder 'monitor-status.txt') -Raw) -eq $status) 'Window callback does not start a duplicate active feed'
+            $monitor.EnterState([NinjaTrader.NinjaScript.State]::Terminated)
+            $deadline = [datetime]::UtcNow.AddSeconds(5)
+            do {
+                try { $lease = [IO.File]::Open((Join-Path $monitorFolder 'monitor.lock'), 'Open', 'ReadWrite', 'None') }
+                catch { Start-Sleep -Milliseconds 25 }
+            } while ($null -eq $lease -and [datetime]::UtcNow -lt $deadline)
+            Check ($null -ne $lease) 'Termination releases the feed lease without waiting on the UI thread'
+            $monitor.CreateWindow([NinjaTrader.Gui.ControlCenter]::new())
+            Check ((Get-Content (Join-Path $monitorFolder 'monitor-status.txt') -Raw) -eq $status) 'A late window callback cannot restart a terminated monitor'
+            $blocked = [NinjaTrader.NinjaScript.AddOns.TradebookGuardMonitor]::new()
+            $blocked.EnterState([NinjaTrader.NinjaScript.State]::Active)
+            Check ((Get-Content (Join-Path $monitorFolder 'monitor-status.txt') -Raw) -match 'startup failed') 'Startup failure is recorded even with no Output window'
+            $lease.Dispose(); $lease = $null
+            $blocked.CreateWindow([NinjaTrader.Gui.ControlCenter]::new())
+            Check ((Get-Content (Join-Path $monitorFolder 'monitor-status.txt') -Raw) -match 'monitor started') 'A later window callback can recover a failed startup'
+        } finally {
+            if ($null -ne $lease) { $lease.Dispose() }
+            if ($null -ne $monitor) { $monitor.EnterState([NinjaTrader.NinjaScript.State]::Terminated) }
+            if ($null -ne $blocked) { $blocked.EnterState([NinjaTrader.NinjaScript.State]::Terminated) }
+            # Only remove the fixture directory this test created; allow asynchronous timer cleanup.
+            $deadline = [datetime]::UtcNow.AddSeconds(5)
+            do {
+                try { [IO.Directory]::Delete($monitorFolder, $true); break }
+                catch { Start-Sleep -Milliseconds 25 }
+            } while ([datetime]::UtcNow -lt $deadline)
+            if (Test-Path -LiteralPath $monitorFolder) { Write-Warning 'Temporary monitor fixture cleanup did not finish.' }
+        }
+    } else { Write-Host 'SKIP: monitor lifecycle fixture; an existing local guard folder was preserved.' }
     Write-Host ("PASS: {0} guard checks. Native Windows/NinjaTrader UI has NOT been exercised." -f $script:passed)
 } finally { Remove-Item -LiteralPath $scratch -Recurse -Force }

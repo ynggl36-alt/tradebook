@@ -3,7 +3,7 @@ namespace System.Windows { public class Window {} }
 namespace NinjaTrader.Gui { public class ControlCenter : System.Windows.Window {} }
 namespace NinjaTrader.NinjaScript
 {
-    public enum State { SetDefaults, Terminated }
+    public enum State { SetDefaults, Active, Terminated }
     public enum PrintTo { OutputTab2 }
     public class AddOnBase
     {
@@ -11,6 +11,8 @@ namespace NinjaTrader.NinjaScript
         protected virtual void OnStateChange() {}
         protected virtual void OnWindowCreated(System.Windows.Window window) {}
         protected virtual void OnWindowDestroyed(System.Windows.Window window) {}
+        public void EnterState(State state) { State = state; OnStateChange(); }
+        public void CreateWindow(System.Windows.Window window) { OnWindowCreated(window); }
     }
 }
 namespace NinjaTrader.Code { public static class Output { public static void Process(string text, NinjaTrader.NinjaScript.PrintTo output) {} } }

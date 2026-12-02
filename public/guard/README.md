@@ -5,12 +5,14 @@ from the journal, browser and existing read-only recorder. Nothing is installed
 or armed merely by publishing these source files.
 
 The personal configuration, account identifiers, `feed.xml`, `state.json` and
-`status.txt` belong only in `%LOCALAPPDATA%\TradebookGuard`. Never commit them.
+`status.txt` and `monitor-status.txt` belong only in
+`%LOCALAPPDATA%\TradebookGuard`. Never commit them.
 
 ## Components
 
 - `TradebookGuardMonitor.cs`: a read-only NinjaScript AddOn. It automatically
-  starts with the Control Center and publishes a compact local account feed.
+  starts at `State.Active`, with an idempotent Control Center callback fallback,
+  and publishes a compact local account feed.
   There are no order or lockout calls in this component.
 - `TradebookGuard.ps1`: the Windows controller. It defaults to **Observe** and
   displays each covered account, reported native total and readiness state.
@@ -31,7 +33,9 @@ Central time with daylight-saving changes. The example below is synthetic:
 1. Keep the three PowerShell files together in the local guard folder. Put the
    C# file under the NinjaTrader user's `bin\Custom\AddOns` directory, or paste
    it into a new NinjaScript AddOn with the matching name. Compile in NinjaTrader.
-2. Start while flat. Compile/load failures appear in NinjaScript Output tab 2.
+2. Start while flat. Compile errors appear in the editor; monitor startup
+   messages/errors appear in NinjaScript Output tab 2 and the private
+   `monitor-status.txt`. An empty Output window does not establish startup.
    On updates, restart NinjaTrader while flat if a prior instance still owns its
    monitor lease.
 3. Create the private rules file with the owner's chosen settings. Run
@@ -44,6 +48,12 @@ Central time with daylight-saving changes. The example below is synthetic:
 5. A nonzero cached read can be displayed but cannot establish a fresh native
    update. If the report waits for updates, reconnect while flat and retry. New
    accounts, reconnects and session rollover invalidate old source evidence.
+
+If `feed.xml` is missing, inspect `monitor-status.txt` and Control Center's Log
+tab. No status file means startup has not been established; confirm that the
+complete AddOn compiled and loaded, rather than creating an empty feed manually.
+The status file is diagnostic evidence only; it never satisfies the controller's
+fresh account/process checks or enables Live mode.
 
 `-Mode Live` remains blocked until an explicit private validation acknowledgement
 matches this build. The initial delivery intentionally leaves it empty. Actual
