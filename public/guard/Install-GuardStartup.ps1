@@ -34,7 +34,8 @@ function Test-GuardStartupDefinition([string]$Text, $Owner, [string]$Program, [s
     $value = {
         param([string]$Path)
         $nodes = @($xml.SelectNodes('/t:Task/t:' + $Path, $ns))
-        if ($nodes.Count -ne 1) { return '' }
+        if ($nodes.Count -gt 1) { throw 'Duplicate scheduled-task definition fields.' }
+        if ($nodes.Count -eq 0) { return '' }
         return [string]$nodes[0].InnerText
     }
     if ((& $value 'RegistrationInfo/t:Description') -cne $Marker) { return $false }
@@ -48,10 +49,30 @@ function Test-GuardStartupDefinition([string]$Text, $Owner, [string]$Program, [s
         (& $value 'Actions/t:Exec/t:Arguments') -cne $Arguments -or
         (& $value 'Actions/t:Exec/t:WorkingDirectory') -ine $Folder) { return $false }
     if (@($xml.SelectNodes('/t:Task/t:Triggers/*', $ns)).Count -ne 1 -or
-        (& $value 'Triggers/t:LogonTrigger/t:UserId') -cne $Owner.Sid -or
-        (& $value 'Triggers/t:LogonTrigger/t:Enabled') -cne 'true') { return $false }
+        (& $value 'Triggers/t:LogonTrigger/t:UserId') -cne $Owner.Sid) { return $false }
+    if (@($xml.SelectNodes('/t:Task/t:Triggers/t:LogonTrigger/t:Repetition', $ns)).Count) { return $false }
+    foreach ($path in @('Triggers/t:LogonTrigger/t:Enabled','Settings/t:Enabled','Settings/t:AllowStartOnDemand')) {
+        $enabled = & $value $path
+        if ($enabled -and $enabled -cne 'true') { return $false }
+    }
+    # A matching manual run is not proof that a restricted logon trigger will run later.
+    foreach ($path in @('Triggers/t:LogonTrigger/t:StartBoundary','Triggers/t:LogonTrigger/t:EndBoundary')) {
+        if ((& $value $path).Trim()) { return $false }
+    }
+    foreach ($path in @('Triggers/t:LogonTrigger/t:Delay','Triggers/t:LogonTrigger/t:ExecutionTimeLimit')) {
+        $duration = & $value $path
+        if ($duration) {
+            try { if ([Xml.XmlConvert]::ToTimeSpan($duration) -ne [TimeSpan]::Zero) { return $false } }
+            catch { return $false }
+        }
+    }
+    foreach ($path in @('Settings/t:RunOnlyIfIdle','Settings/t:RunOnlyIfNetworkAvailable','Settings/t:DisallowStartOnRemoteAppSession')) {
+        $condition = & $value $path
+        if ($condition -and $condition -cne 'false') { return $false }
+    }
+    $instances = & $value 'Settings/t:MultipleInstancesPolicy'
+    if ($instances -and $instances -cne 'IgnoreNew') { return $false }
     $required = @{
-        'Settings/t:Enabled'='true'; 'Settings/t:MultipleInstancesPolicy'='IgnoreNew'
         'Settings/t:DisallowStartIfOnBatteries'='false'; 'Settings/t:StopIfGoingOnBatteries'='false'
         'Settings/t:StartWhenAvailable'='true'; 'Settings/t:RestartOnFailure/t:Count'='3'
     }

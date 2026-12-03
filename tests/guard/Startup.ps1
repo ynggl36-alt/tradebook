@@ -92,7 +92,7 @@ try {
     ResetStartup; SetMatchingTask; $StartNow=$true
     Install-TradebookGuardStartup
     CheckStartup ($script:registered -eq 0 -and $script:started -eq 0 -and $script:statusChecks -eq 1) 'Matching running task is left untouched and health rechecked'
-    foreach ($bad in @('owner','elevation','logon','folder','mode','timeout')) {
+    foreach ($bad in @('owner','elevation','logon','folder','mode','timeout','expired','future','delay','trigger-timeout','idle','network','demand','repetition','duplicate')) {
         ResetStartup; SetMatchingTask 'Queued'
         switch ($bad) {
             owner { $script:definition=$script:definition.Replace('1001','1002') }
@@ -101,10 +101,24 @@ try {
             folder { $script:definition=$script:definition.Replace('<WorkingDirectory>','<WorkingDirectory>wrong') }
             mode { $script:definition=$script:definition.Replace('-Mode Observe','-Mode Live') }
             timeout { $script:definition=$script:definition.Replace('PT0S','PT72H') }
+            expired { $script:definition=$script:definition.Replace('</LogonTrigger>','<EndBoundary>2000-01-01T00:00:00</EndBoundary></LogonTrigger>') }
+            future { $script:definition=$script:definition.Replace('</LogonTrigger>','<StartBoundary>2100-01-01T00:00:00</StartBoundary></LogonTrigger>') }
+            delay { $script:definition=$script:definition.Replace('</LogonTrigger>','<Delay>PT1H</Delay></LogonTrigger>') }
+            trigger-timeout { $script:definition=$script:definition.Replace('</LogonTrigger>','<ExecutionTimeLimit>PT1H</ExecutionTimeLimit></LogonTrigger>') }
+            idle { $script:definition=$script:definition.Replace('</Settings>','<RunOnlyIfIdle>true</RunOnlyIfIdle></Settings>') }
+            network { $script:definition=$script:definition.Replace('</Settings>','<RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable></Settings>') }
+            demand { $script:definition=$script:definition.Replace('</Settings>','<AllowStartOnDemand>false</AllowStartOnDemand></Settings>') }
+            repetition { $script:definition=$script:definition.Replace('</LogonTrigger>','<Repetition><Interval>PT1H</Interval></Repetition></LogonTrigger>') }
+            duplicate { $script:definition=$script:definition.Replace('</Settings>','<Enabled>true</Enabled></Settings>') }
         }
         CheckStartup (RejectStartup { Install-TradebookGuardStartup }) ('Conflicting queued definition is rejected: '+$bad)
         CheckStartup ($script:registered -eq 0 -and $script:started -eq 0) ('Conflicting definition remains untouched: '+$bad)
     }
+    ResetStartup; SetMatchingTask
+    $script:definition=$script:definition.Replace('<Enabled>true</Enabled>','').Replace('<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>','')
+    $StartNow=$true
+    Install-TradebookGuardStartup
+    CheckStartup ($script:registered -eq 0 -and $script:statusChecks -eq 1) 'Omitted documented schema defaults are compatible'
     ResetStartup; $script:raceFailure=$true
     CheckStartup (RejectStartup { Install-TradebookGuardStartup }) 'A registration collision propagates safely'
     CheckStartup ($script:registered -eq 0) 'A concurrent task is not forcibly overwritten'
@@ -140,5 +154,11 @@ try {
     [IO.File]::WriteAllText($status,(New-ProducerReport 'Live'))
     CheckStartup (-not [bool](& $actualWait $folder 'Observe' $after 0)) 'Fresh wrong-mode status cannot establish startup health'
     Write-Host ("PASS: {0} startup checks using synthetic tasks only. No Windows task registered." -f $script:startupPassed)
-    Write-Host ('INSTALLER_SHA256: ' + (Get-FileHash (Join-Path $repo 'public/guard/Install-GuardStartup.ps1') -Algorithm SHA256).Hash.ToLowerInvariant())
 } finally { $env:SystemRoot=$oldSystemRoot; Remove-Item $fixture -Recurse -Force }
+# Hash after restoring SystemRoot: native crypto providers require the real Windows folder.
+# Git blobs use LF; normalize a possible Windows CRLF checkout for the download digest.
+$installerText=[IO.File]::ReadAllText((Join-Path $repo 'public/guard/Install-GuardStartup.ps1')).Replace("`r`n","`n")
+$hash=[Security.Cryptography.SHA256]::Create()
+try { $digest=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($installerText)))).Replace('-','').ToLowerInvariant() }
+finally { $hash.Dispose() }
+Write-Host ('INSTALLER_SHA256: ' + $digest)
