@@ -19,6 +19,9 @@ The personal configuration, account identifiers, `feed.xml`, `state.json` and
 - `GuardPolicy.psm1`: session/cutoff/loss policy and durable-write helpers.
 - `NativeLockout.psm1`: the serialized native UI automation adapter. It checks the
   account and built-in end-of-trading-day choice before the sole final click.
+- `Install-GuardStartup.ps1`: optional current-user Windows logon-task installer.
+  It defaults to Observe, requires explicit Live mode plus the existing private
+  acknowledgement, and never rewrites personal rules or grants acknowledgement.
 
 The controller reads an explicit private `rules.json` containing a positive
 `DailyLossLimit`, a `CutoffLocal` in `HH:mm`, and `AccountPrefixes`. It uses US
@@ -46,8 +49,10 @@ Central time with daylight-saving changes. The example below is synthetic:
    account. This uses native realized plus floating P&L; it does not subtract fees
    again, infer cash from balance changes or use journal P&L.
 5. A nonzero cached read can be displayed but cannot establish a fresh native
-   update. If the report waits for updates, reconnect while flat and retry. New
-   accounts, reconnects and session rollover invalidate old source evidence.
+   update. Start the monitor before trading and inspect readiness messages.
+   Reconnecting can reset native counters; it does not establish trading
+   continuity. New accounts, reconnects and session rollover invalidate old
+   source evidence.
 
 If `feed.xml` is missing, inspect `monitor-status.txt` and Control Center's Log
 tab. No status file means startup has not been established; confirm that the
@@ -57,9 +62,44 @@ fresh account/process checks or enables Live mode.
 
 `-Mode Live` remains blocked until an explicit private validation acknowledgement
 matches this build. The initial delivery intentionally leaves it empty. Actual
-NinjaTrader compilation and observation, and the combined executor/readback,
-have not yet been validated on the owner's Windows installation. Passing the
-included cross-platform tests is not a replacement for that work.
+NinjaTrader compilation, account observation and the combined executor/readback
+require private desktop validation. Passing synthetic tests is not a replacement
+for that work; personal validation results do not belong in this repository.
+
+## Optional automatic startup
+
+Run the installer from a normal, non-administrator Windows PowerShell window;
+NinjaTrader must also run without administrator elevation. Copy it alongside the
+existing helper files in the canonical local guard folder:
+
+```powershell
+.\Install-GuardStartup.ps1 -Mode Observe -StartNow
+```
+
+The default mode is Observe. Live startup requires explicit `-Mode Live`
+and the matching private validation acknowledgement already in the rules file.
+The installer does not grant that acknowledgement or change account rules.
+`-StartNow` also starts the controller immediately; without it, the task first
+starts at the next Windows sign-in. Publishing source never creates a task.
+
+The root task `Tradebook Guard` uses only the current user's interactive,
+limited token. It has one logon trigger, no runtime timeout, one running instance,
+battery operation and up to three failure restarts at one-minute intervals.
+It stores no password and installs no service. Windows must stay awake with an
+interactive session and the NinjaTrader monitor running.
+
+An existing task is reused only when its exported XML matches the expected SID,
+limited interactive principal, action, logon trigger and lifecycle settings.
+Unknown or conflicting tasks are left untouched. Matching running/queued tasks
+are not restarted, and registration never forces replacement. An intentional
+mode change requires stopping and replacing the managed task deliberately.
+
+Immediate startup waits for a fresh report in the requested mode. Old status
+files cannot establish startup health. A fresh report can still describe missing
+data or unavailable protection; read those readiness messages. Task registration
+alone does not establish enforcement. If immediate start fails or no fresh report
+arrives, the message states that the logon task remains installed. Inspect Task
+Scheduler and the current report before assuming protection.
 
 ## Behavior and limits
 
@@ -100,16 +140,18 @@ included cross-platform tests is not a replacement for that work.
   native displayed expiry must be validated in that zone. Both local processes
   must remain running. Before native acceptance the computer's owner can disable
   the monitor; this is not tamper-proof or server-side scheduled enforcement.
-- There is no auto-start task or hidden service installed by these files. Enable
-  startup only after Windows validation; run the controller once per desktop
-  session, with an interactive desktop available. A singleton file lease rejects
-  concurrent controllers.
+- Automatic startup is optional and requires explicitly running its installer
+  after private Windows validation. Run one controller per interactive desktop
+  session. A singleton file lease rejects concurrent controllers. Both the
+  monitor and controller must remain running; the local setup is not tamper-proof.
 
 ## Validation and handoff
 
 Run `pwsh -NoProfile -File tests/guard/Run.ps1` from the repository. The synthetic
 tests exercise policy/session/reset/persistence/feed parsing and compile the C#
-monitor against clearly labeled API-shape stubs. They do not certify actual
+monitor against clearly labeled API-shape stubs. Startup checks use synthetic
+scheduled-task definitions and the actual controller report producer; they never
+register a real task. They do not certify actual
 NinjaTrader signatures, event sequencing, UI scrolling, native requests or
 platform performance. Those remain installation checks.
 
