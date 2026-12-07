@@ -81,11 +81,18 @@ function Invoke-TradebookGuard {
     if ($Mode -eq 'Live' -and $config.ValidatedFor -cne '0.1.0') { throw 'Live mode is disabled pending actual NinjaTrader compilation, P&L comparison and local validation for version 0.1.0. Start in Observe mode.' }
     $folder = Split-Path -Parent $ConfigPath
     $feedPath = Join-Path $folder 'feed.xml'; $statePath = Join-Path $folder 'state.json'
+    $statusEnabled = $false
+    try {
+        Import-Module (Join-Path $PSScriptRoot 'GuardStatus.psm1') -Force -ErrorAction Stop
+        $statusEnabled = $true
+    } catch { Write-Warning ('Optional status display is unavailable: ' + $_.Exception.Message) }
     $lease = [IO.FileStream]::new((Join-Path $folder 'executor.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $state = $null
     try {
         $state = Read-GuardState $statePath $config.Id
         $cache = @{}; $lastSequence = -1L; $lastInstance = ''; $lastReport = [datetime]::MinValue
         $started = [datetime]::UtcNow; $lastError = ''; $retry = @{}
+        $lastStatusError = [datetime]::MinValue
         if ($Mode -eq 'Live') { Initialize-GuardAutomation }
         Write-Host ("Tradebook guard: {0}. {1} covered prefixes. This local process must remain running." -f $Mode, ($config.AccountPrefixes -join ', '))
         if ($Mode -eq 'Observe') { Write-Host 'OBSERVATION ONLY: no lock requests will be sent.' -ForegroundColor Yellow }
@@ -103,10 +110,15 @@ function Invoke-TradebookGuard {
                 $rows = @($feed.Rows | Where-Object { Test-GuardScope $_.name $config })
                 $duplicateNames = @($rows | Group-Object name | Where-Object Count -gt 1 | ForEach-Object Name)
                 $display = [Collections.Generic.List[string]]::new()
+                $statusReadings = [Collections.Generic.List[object]]::new()
                 $save = $false
                 foreach ($row in $rows) {
                     $name = [string]$row.name
-                    if ($name -in $duplicateNames) { $display.Add($name + ': DUPLICATE ID; no automatic actions'); continue }
+                    if ($name -in $duplicateNames) {
+                        $display.Add($name + ': DUPLICATE ID; no automatic actions')
+                        if ($statusEnabled -and -not @($statusReadings | Where-Object Account -ieq $name).Count) { $statusReadings.Add([pscustomobject]@{Account=$name;Connected=$false;ReportedNet=$null;PnlReady=$false;PnlReason='Duplicate account identity'}) }
+                        continue
+                    }
                     $evidenceKey = $moment.Day + '/' + $name
                     $prior = if ($cache.ContainsKey($name)) { $cache[$name] } else { $null }
                     $a = Get-GuardAssessment $row $prior $moment $now $config.DailyLossLimit $feed.Sequence $feed.Instance
@@ -119,6 +131,10 @@ function Invoke-TradebookGuard {
                         }
                     }
                     $cache[$name] = $a.State
+                    if ($statusEnabled) {
+                        $statusReadings.Add([pscustomobject]@{ Account=$name; Connected=($row.connected -ceq 'true')
+                            ReportedNet=$a.Net; PnlReady=($a.Status -ceq 'observing native P&L'); PnlReason=$a.Status })
+                    }
                     $savedEvidence = @($state.Evidence | Where-Object Key -ceq $evidenceKey)
                     if ($savedEvidence.Count -eq 0 -or $savedEvidence[0].LastR -ne $a.State.LastR -or $savedEvidence[0].LastExecution -ne $a.State.LastExecution -or $savedEvidence[0].Poisoned -ne $a.State.Poisoned) {
                         $state.Evidence = @($state.Evidence | Where-Object Key -cne $evidenceKey) + @([pscustomobject]@{
@@ -175,6 +191,10 @@ function Invoke-TradebookGuard {
                     $text = $report -join [Environment]::NewLine
                     Write-Host $text
                     Write-GuardAtomic (Join-Path $folder 'status.txt') $text
+                    if ($statusEnabled) {
+                        try { Write-GuardStatusSnapshot $folder $config $Mode $feed $statusReadings.ToArray() $state $canAct $now ([datetime]::UtcNow) $PID }
+                        catch { Write-Warning ('Status display update failed: ' + $_.Exception.Message) }
+                    }
                     $lastReport = $now
                 }
                 $lastError = ''
@@ -184,11 +204,22 @@ function Invoke-TradebookGuard {
                 $message = 'GUARD UNAVAILABLE: ' + $_.Exception.Message
                 if ($message -cne $lastError) { Write-Warning $message; $lastError = $message }
                 Write-GuardAtomic (Join-Path $folder 'status.txt') $message
+                if ($statusEnabled -and ([datetime]::UtcNow - $lastStatusError).TotalSeconds -ge 3) {
+                    try { Write-GuardStatusSnapshot $folder $config $Mode $null @() $state $false ([datetime]::UtcNow) ([datetime]::UtcNow) $PID $message }
+                    catch { Write-Warning ('Status display update failed: ' + $_.Exception.Message) }
+                    $lastStatusError = [datetime]::UtcNow
+                }
                 if ($ReportOnce -and ([datetime]::UtcNow - $started).TotalSeconds -ge 5) { break }
             }
             Start-Sleep -Milliseconds 250
         }
-    } finally { $lease.Dispose() }
+    } finally {
+        if ($statusEnabled -and $null -ne $state) {
+            try { Write-GuardStatusSnapshot $folder $config $Mode $null @() $state $false ([datetime]::UtcNow) ([datetime]::UtcNow) $PID 'Controller stopped. Continuous enforcement is not running.' $true }
+            catch { Write-Warning ('Status display update failed: ' + $_.Exception.Message) }
+        }
+        $lease.Dispose()
+    }
 }
 
 if ($MyInvocation.InvocationName -ne '.') { Invoke-TradebookGuard }

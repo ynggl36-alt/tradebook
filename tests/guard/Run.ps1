@@ -183,4 +183,7 @@ try {
     } else { Write-Host 'SKIP: monitor lifecycle fixture; an existing local guard folder was preserved.' }
     Write-Host ("PASS: {0} guard checks. Native Windows/NinjaTrader UI has NOT been exercised." -f $script:passed)
     & (Join-Path $PSScriptRoot 'Startup.ps1')
+    & (Join-Path $PSScriptRoot 'Status.ps1')
+    & (Join-Path $PSScriptRoot 'StatusInstall.ps1')
+    & (Join-Path $PSScriptRoot 'StatusUpdate.ps1')
 } finally { Remove-Item -LiteralPath $scratch -Recurse -Force }

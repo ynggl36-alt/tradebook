@@ -22,6 +22,12 @@ The personal configuration, account identifiers, `feed.xml`, `state.json` and
 - `Install-GuardStartup.ps1`: optional current-user Windows logon-task installer.
   It defaults to Observe, requires explicit Live mode plus the existing private
   acknowledgement, and never rewrites personal rules or grants acknowledgement.
+- `GuardStatus.psm1`: best-effort structured status publication and a read-only
+  view model. It consumes the existing controller assessments; it does not make
+  a second account assessment or authorize a lock.
+- `TradebookGuardStatus.ps1`: a separate read-only Windows tray/window process.
+- `Install-GuardStatus.ps1` and `Update-GuardStatus.ps1`: optional display startup
+  and verified source installation. Neither starts or stops the controller.
 
 The controller reads an explicit private `rules.json` containing a positive
 `DailyLossLimit`, a `CutoffLocal` in `HH:mm`, and `AccountPrefixes`. It uses US
@@ -102,6 +108,57 @@ arrives, the message states that the logon task remains installed. Inspect Task
 Scheduler and the current report before assuming protection.
 
 ## Behavior and limits
+
+### Read-only status window
+
+The optional window separates controller reporting from each account's actual
+loss readiness. Its rows show reported net P&L, room to the configured loss
+trigger, readiness/reason and the last recorded native lock result. Observe,
+missing totals, stale native inputs and unsupported calendar/session state never
+display loss protection ready. Native lock records remain separate: no record is
+not evidence of unlocked; time-only expiry readback stays explicitly unverified.
+Old unresolved outcomes remain in the bounded action list.
+
+The controller publishes `status.json` about every three seconds from the same
+assessments used by enforcement, after processing native results. Publication,
+assessment and native-feed timestamps are independent. The viewer refreshes once
+per second, rejects account input older than five seconds and controller reports
+older than eight seconds, and handles a one-shot/graceful stop explicitly. A JSON
+write or optional module failure does not stop enforcement. CPU/latency impact on
+an actual trading desktop has not been benchmarked.
+
+The window's X hides it to the tray. Double-click its icon to reopen it; the tray
+menu's Exit status display only ends that viewer. Closing or crashing the viewer
+does not stop the independent controller. The viewer uses an STA Windows process,
+a separate per-desktop-session lease and a limited interactive logon task. It
+reads local status only; there are no account-rule, pause or trading controls.
+Error notifications are rate-limited, and recovery re-arms them.
+
+The source updater checks the pinned source manifest before loading prerequisites,
+preserves private settings/state, skips the unchanged enforcement modules, stages
+verified temporary siblings and atomically replaces changed source with backups.
+The controller file is the final activation point. Running processes keep their
+already-loaded code. While flat, sign out and back in or restart Windows once to
+load the new reporting through an existing controller logon task in its existing
+mode. Manually launched controllers require their original launch command/mode.
+The display update never creates a controller task or enables Live mode. Until an
+upgraded controller reports, unavailable status is expected; it does not prove
+that a separately running older controller stopped.
+
+For a source installation whose files are already present, viewer startup is:
+
+```powershell
+.\Install-GuardStatus.ps1 -StartNow
+```
+
+If viewer registration fails, its source may already be installed. A manual
+read-only launch from PowerShell is shown below. This never activates enforcement.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "$env:LOCALAPPDATA\TradebookGuard\TradebookGuardStatus.ps1"
+```
+
+### Controller behavior
 
 - Each covered account has its own loss trigger. The time cutoff applies to all
   covered accounts, even with missing P&L or no executions. New matching account

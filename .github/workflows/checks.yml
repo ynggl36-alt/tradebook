@@ -32,3 +32,9 @@ jobs:
       - name: Synthetic local lockout helper checks
         shell: powershell
         run: ./tests/guard/Run.ps1
+      - name: Synthetic status window preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: guard-status-preview
+          path: test-results/guard-status-preview.png
+          if-no-files-found: error
