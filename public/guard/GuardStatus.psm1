@@ -20,6 +20,7 @@ function New-GuardStatusSnapshot($Config, [string]$Mode, $Feed, [object[]]$Readi
         }
     })
     $uncertain = @($State.Entries | Where-Object { $_.Status -ceq 'Intent' -or ($_.Session -ceq $moment.Day -and $_.Status -cin @('Pending','ActiveUnverifiedExpiry')) })
+    $failures = @($State.Entries | Where-Object { $_.Session -ceq $moment.Day -and $_.Status -cin @('Pending','Intent') -and $_.Detail })
     $recent = @($State.Entries | Where-Object { $_.Session -ceq $moment.Day -or $_.Status -cin @('Pending','Intent','ActiveUnverifiedExpiry') } |
         Sort-Object @{Expression={ $_.Status -ceq 'Intent' };Descending=$true}, @{Expression='CreatedUtc';Descending=$true} | Select-Object -First 20 | ForEach-Object {
         [pscustomobject]@{ Account=[string]$_.Account; RequestedUtc=(Get-GuardStatusDate $_.CreatedUtc).ToString('o')
@@ -31,7 +32,7 @@ function New-GuardStatusSnapshot($Config, [string]$Mode, $Feed, [object[]]$Readi
         FeedUtc=$(if ($null -ne $Feed) { $Feed.At.ToUniversalTime().ToString('o') } else { '' })
         ControllerProcessId=$ControllerProcessId; Session=$moment.Day; CanAct=$CanAct
         DailyLossLimit=$Config.DailyLossLimit; CutoffLocal=$Config.CutoffLocal
-        Problem=$Problem; Accounts=$accounts; Recent=$recent; Unconfirmed=$uncertain.Count
+        Problem=$Problem; Accounts=$accounts; Recent=$recent; Unconfirmed=$uncertain.Count; ActionFailures=$failures.Count
     }
 }
 
@@ -72,7 +73,7 @@ function Get-GuardStatusDate($Text) {
 function Get-GuardStatusView($Snapshot, [datetime]$Now = [datetime]::UtcNow, [string]$ReadError = '') {
     $view = [pscustomobject]@{
         Severity='Error'; Headline='Guard status unavailable'; Summary='No fresh controller report. Loss protection is not confirmed.'
-        Mode='Unknown'; Fresh=$false; DataFresh=$false; Ready=0; Total=0; Rules=''; Age=''; Accounts=@(); Recent=@()
+        Mode='Unknown'; Fresh=$false; DataFresh=$false; Ready=0; Locked=0; Total=0; Rules=''; Age=''; Accounts=@(); Recent=@()
     }
     if ($ReadError) { $view.Summary=$ReadError; return $view }
     try {
@@ -141,29 +142,44 @@ function Get-GuardStatusView($Snapshot, [datetime]$Now = [datetime]::UtcNow, [st
                 $deadline=Get-GuardStatusDate $r.ExpectedUtc
                 if ($Now.ToUniversalTime() -ge $deadline -and $r.LockStatus -ceq 'Confirmed') { $lock='Recorded expiry passed' }
             }
+            $locked=$r.LockStatus -ceq 'Confirmed' -and $Now.ToUniversalTime() -lt $deadline
+            if ($r.LockStatus -cne 'NotChecked') {
+                $ready=$false; $remaining='--'
+                $loss=switch -CaseSensitive ([string]$r.LockStatus) {
+                    Pending { 'Lock pending' }
+                    Intent { 'Outcome unconfirmed' }
+                    ActiveUnverifiedExpiry { 'Lock observed; date unverified' }
+                    Confirmed { if ($locked) { 'Native lock recorded' } else { 'Handled for session' } }
+                    default { 'Handled for session' }
+                }
+            }
             $reason=[string]$r.PnlReason
             if (-not $view.DataFresh) { $reason='Account data is stale; readiness cannot be confirmed.' }
             $details=$reason
             if ($detail) { $details+=' | '+$detail }
             if ($r.NativeLabel) { $details+=' | Native choice: '+[string]$r.NativeLabel }
             if ($lock -ceq 'Not checked') { $details+=' | Native lock status has not been checked; manual locks may exist.' }
+            if ($loss -ceq 'Handled for session') { $details+=' | This session already has a saved action record; the guard will not submit a new request for it.' }
             [pscustomobject]@{ Account=[string]$r.Account; Net=$netText; Remaining=$remaining; Loss=$loss
-                Ready=[bool]$ready; Lock=$lock; Attention=$attention; Detail=$details }
+                Ready=[bool]$ready; Locked=[bool]$locked; Lock=$lock; Attention=$attention; Detail=$details }
         })
         $view.Total=$view.Accounts.Count; $view.Ready=@($view.Accounts | Where-Object Ready).Count
+        $view.Locked=@($view.Accounts | Where-Object Locked).Count
         $view.Severity='Warning'
         $view.Headline=('{0} - {1} of {2} accounts loss-ready' -f $s.Mode,$view.Ready,$view.Total)
+        if ($view.Locked) { $view.Headline+=(' | {0} native locks recorded' -f $view.Locked) }
         if (-not $view.Total) { $view.Severity='Error'; $view.Summary='No covered accounts are reporting. Check NinjaTrader and the monitor.' }
         elseif (-not $view.DataFresh) { $view.Severity='Error'; $view.Summary='Controller is reporting, but its account data is delayed. Loss readiness is not confirmed.' }
         elseif ($s.Mode -ceq 'Observe') { $view.Summary='Observation only. The controller is not sending automatic lock requests.' }
         elseif (-not $s.CanAct) { $view.Summary='Controller is running. The exchange calendar/session does not currently permit new lock requests.' }
+        elseif ([int]$s.ActionFailures -gt 0) { $view.Severity='Error'; $view.Summary='A native lock attempt failed or has an unconfirmed result. Inspect account details and recent actions.' }
         elseif ([int]$s.Unconfirmed -gt 0 -or @($view.Accounts | Where-Object Attention).Count) { $view.Summary='A saved lock attempt has a pending or unconfirmed outcome. Inspect account details and recent actions.' }
-        elseif ($view.Ready -lt $view.Total) { $view.Summary='Controller is running. Some accounts do not yet have loss protection ready; the time rule is independent.' }
-        else { $view.Severity='Good'; $view.Summary='Controller is reporting and all displayed accounts have loss monitoring ready. Native lock outcomes are shown separately.' }
+        elseif (($view.Ready+$view.Locked) -lt $view.Total) { $view.Summary='Controller is running. Some accounts are unready or already handled for this session; inspect their rows. The time rule is independent of P&L readiness.' }
+        else { $view.Severity='Good'; $view.Summary='Controller is reporting. Each displayed account is loss-ready or has a confirmed native lock record whose dated expiry is still ahead.' }
         return $view
     } catch {
         $view.Severity='Error'; $view.Headline='Guard status could not be verified'; $view.Summary=$_.Exception.Message
-        $view.Fresh=$false; $view.DataFresh=$false; $view.Ready=0; $view.Accounts=@(); $view.Recent=@()
+        $view.Fresh=$false; $view.DataFresh=$false; $view.Ready=0; $view.Locked=0; $view.Accounts=@(); $view.Recent=@()
         return $view
     }
 }

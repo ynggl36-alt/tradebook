@@ -4,8 +4,8 @@ Import-Module (Join-Path $repo 'public/guard/GuardStatus.psm1') -Force
 Import-Module (Join-Path $repo 'public/guard/GuardPolicy.psm1')
 $fixture=Join-Path ([IO.Path]::GetTempPath()) ('tradebook-status-'+[guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory $fixture
-$script:statusPassed=0
-function CheckStatus([bool]$Value,[string]$Message) { if (-not $Value) { throw $Message }; $script:statusPassed++ }
+$statusCounter=[pscustomobject]@{Passed=0}
+Set-Item Function:CheckStatus ({ param([bool]$Value,[string]$Message) if (-not $Value) { throw $Message }; $statusCounter.Passed++ }.GetNewClosure())
 function NewStatusFixture([datetime]$Now) {
     $config=[pscustomobject]@{DailyLossLimit=[decimal]100.75;CutoffLocal='13:00'}
     $feed=[pscustomobject]@{At=$Now.AddMilliseconds(-100)}
@@ -72,7 +72,7 @@ try {
     $entry=[pscustomobject]@{Account='EXAMPLE-MISSING';Session='2026-06-15';Reason='synthetic';Status='Pending';Detail='Synthetic native failure';NativeLabel='';ExpectedUtc='';CreatedUtc=$now.ToString('o')}
     $state=[pscustomobject]@{Entries=@($entry)}
     $s=New-GuardStatusSnapshot $config 'Live' ([pscustomobject]@{At=$now}) @([pscustomobject]@{Account='EXAMPLE-A';Connected=$true;ReportedNet=10;PnlReady=$true;PnlReason='observing native P&L'}) $state $true $now $now 12345
-    CheckStatus ((Get-GuardStatusView $s $now).Severity -ceq 'Warning' -and $s.Unconfirmed -eq 1) 'A disappeared account lock failure remains visible globally'
+    CheckStatus ((Get-GuardStatusView $s $now).Severity -ceq 'Error' -and $s.Unconfirmed -eq 1) 'A disappeared account lock failure remains visible globally'
     $entry.Account='EXAMPLE-A'; $entry.Status='Intent'; $entry.ExpectedUtc=$now.AddSeconds(-1).ToString('o')
     $s=New-GuardStatusSnapshot $config 'Live' ([pscustomobject]@{At=$now}) @([pscustomobject]@{Account='EXAMPLE-A';Connected=$true;ReportedNet=10;PnlReady=$true;PnlReason='observing native P&L'}) $state $true $now $now 12345
     CheckStatus ((Get-GuardStatusView $s $now).Accounts[0].Lock -ceq 'Outcome unconfirmed') 'An inferred deadline never erases final-click ambiguity'
@@ -86,8 +86,13 @@ try {
     CheckStatus ($v.Recent.Count -eq 1 -and -not $v.Fresh) 'Stale status retains last-recorded action evidence'
     $s=NewStatusFixture $now; $s.Accounts[0].LockStatus='Ended'
     CheckStatus ((Get-GuardStatusView $s $now).Accounts[0].Lock.Contains('No lock requested')) 'Near-expiry no-send is not a completed lock'
+    CheckStatus (-not (Get-GuardStatusView $s $now).Accounts[0].Ready) 'Consumed no-send entry is not eligible for another loss request this session'
     $s.Accounts[0].LockStatus='Confirmed'; $s.Accounts[0].ExpectedUtc=''
     CheckStatus ((Get-GuardStatusView $s $now).Severity -ceq 'Error') 'Confirmed without a dated expiry is invalid'
+    $s.Accounts[0].ExpectedUtc=$now.AddSeconds(-1).ToString('o')
+    CheckStatus (-not (Get-GuardStatusView $s $now).Accounts[0].Ready -and -not (Get-GuardStatusView $s $now).Accounts[0].Locked) 'Expired recorded lock cannot imply current protection or a new request'
+    $s.Accounts[0].ExpectedUtc=$now.AddMinutes(30).ToString('o')
+    CheckStatus ((Get-GuardStatusView $s $now).Accounts[0].Locked -and -not (Get-GuardStatusView $s $now).Accounts[0].Ready) 'Active dated lock record stays distinct from new-request readiness'
     $s=CopyStatus (NewStatusFixture $now)
     CheckStatus ((Get-GuardStatusView $s $now).Ready -eq 1) 'Wire round trip works on both WinPS strings and newer parsed DateTimes'
     $statusPath=Join-Path $fixture 'status.json'
@@ -101,5 +106,5 @@ try {
     try { Write-GuardStatusSnapshot (Join-Path $fixture 'absent') $config 'Live' $null @() $state $false $now $now 12345 'synthetic' -WarningAction SilentlyContinue } catch { $noThrow=$false }
     CheckStatus $noThrow 'Display publication failure cannot escape into the enforcement loop'
     if ($env:OS -eq 'Windows_NT') { & (Join-Path $PSScriptRoot 'StatusWindow.ps1') }
-    Write-Host ('PASS: '+$script:statusPassed+' status contract checks; synthetic data only.')
+    Write-Host ('PASS: '+$statusCounter.Passed+' status contract/window checks; synthetic data only.')
 } finally { Remove-Item -LiteralPath $fixture -Recurse -Force }
