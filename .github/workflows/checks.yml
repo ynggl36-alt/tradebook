@@ -24,3 +24,17 @@ jobs:
       - run: pnpm exec tsc --noEmit --incremental false
       - run: pnpm build
       - run: node tools/check-worker-assets.mjs
+  local-guard:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Synthetic local lockout helper checks
+        shell: powershell
+        run: ./tests/guard/Run.ps1
+      - name: Synthetic status window preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: guard-status-preview
+          path: test-results/guard-status-preview.png
+          if-no-files-found: error

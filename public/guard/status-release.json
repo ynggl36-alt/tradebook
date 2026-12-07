@@ -1,0 +1,13 @@
+{
+  "Schema": 1,
+  "Files": {
+    "TradebookGuard.ps1": "a2fd384edacc2926f82944c0fa7b965a2346043cc3be99308ef74b4539db1008",
+    "GuardPolicy.psm1": "82a76b4f70614674c72af267afc6af9b1570304aabd7f5d6a0ca8d36e9c2da5e",
+    "NativeLockout.psm1": "750b96a1e2d5772ef5234ea15358fc350d645cdbd36dbec04431f207e063f35f",
+    "Install-GuardStartup.ps1": "4be2f147ea673db11734a55f5e06bc1f4f5b2a3c025f199cf7844af57e22af4d",
+    "GuardStatus.psm1": "734c5a362fc1fad8f0c05a30752d0fb3b73c111fd6cc298f8fb834ef822f4228",
+    "TradebookGuardStatus.ps1": "38043f9b15f96972c29b935181668ff111ae5bcd61929881ac1b46a57a06c143",
+    "Install-GuardStatus.ps1": "bf30f7ae95aa16bc15cd5f8c21330bb7263ce96d1dd612a7a3c03847820c9d63",
+    "Update-GuardStatus.ps1": "f96b73b37167adb2bb55145d60d984c7b15d133e72cff759d107f8478de0e2f2"
+  }
+}

@@ -1,0 +1,8 @@
+/rules.json
+/feed.xml*
+/state.json*
+/status.json*
+/status.txt*
+/monitor-status.txt
+/*.lock
+/source-backups/
