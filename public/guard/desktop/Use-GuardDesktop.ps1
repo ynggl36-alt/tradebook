@@ -1,5 +1,8 @@
-[CmdletBinding(SupportsShouldProcess)]
-param([Parameter(Mandatory)][string]$LauncherPath)
+[CmdletBinding(SupportsShouldProcess,DefaultParameterSetName='Install')]
+param(
+    [Parameter(Mandatory,ParameterSetName='Install')][string]$LauncherPath,
+    [Parameter(Mandatory,ParameterSetName='Restore')][switch]$RestoreConsole
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $folder = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'TradebookGuard'
@@ -7,9 +10,7 @@ $folder = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Trad
 $owner = Get-GuardStartupIdentity
 $folder = (Resolve-Path -LiteralPath $folder).Path
 if ($folder -match '["%\r\n]') { throw 'Unsupported characters in the guard path.' }
-$source = (Resolve-Path -LiteralPath $LauncherPath).Path
 $launcher = Join-Path $folder 'TradebookGuardDesktop.exe'
-if ($source -ieq $launcher) { throw 'Use the separately built staging executable.' }
 $rules = Join-Path $folder 'rules.json'
 $config = Read-GuardConfig $rules
 $task = Get-ScheduledTask -TaskName 'Tradebook Guard' -TaskPath '\' -ErrorAction Stop
@@ -25,6 +26,25 @@ $match = @(foreach ($mode in @('Observe','Live')) {
 if ($match.Count -ne 1) { throw 'The existing guard startup definition did not match; it was left untouched.' }
 $mode = $match[0].Mode
 if ($mode -ceq 'Live' -and $config.ValidatedFor -cne '0.1.0') { throw 'The saved Live acknowledgement is missing.' }
+if ($RestoreConsole) {
+    if (-not $match[0].Migrated) { Write-Host 'The original console action is already in place.'; return }
+    $oldArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -File "{0}" -Mode {1} -ConfigPath "{2}"' -f $worker,$mode,$rules
+    if ($PSCmdlet.ShouldProcess('Tradebook Guard at next Windows sign-in', "Restore the original action in existing $mode mode")) {
+        if ((Export-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -ErrorAction Stop) -cne $definition) {
+            throw 'The guard task changed during setup; it was left untouched.'
+        }
+        $action = New-ScheduledTaskAction -Execute $psExe -Argument $oldArgs -WorkingDirectory $folder
+        $null = Set-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Action $action -ErrorAction Stop
+        $updated = Export-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -ErrorAction Stop
+        if (-not (Test-GuardStartupDefinition $updated $owner $psExe $oldArgs $folder $marker)) {
+            throw 'The restored definition could not be verified. Check Task Scheduler before relying on next sign-in.'
+        }
+        Write-Host 'Original action restored for the next sign-in. No task was started or stopped.'
+    }
+    return
+}
+$source = (Resolve-Path -LiteralPath $LauncherPath).Path
+if ($source -ieq $launcher) { throw 'Use the separately built staging executable.' }
 if ($PSCmdlet.ShouldProcess('Tradebook Guard at next Windows sign-in', "Use the console-free launcher in existing $mode mode")) {
     $probe = Start-Process -FilePath $source -ArgumentList '--probe' -PassThru
     if (-not $probe.WaitForExit(15000)) { $probe.Kill(); throw 'Launcher probe timed out; the task was not changed.' }

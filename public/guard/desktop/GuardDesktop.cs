@@ -34,15 +34,36 @@ internal static class GuardDesktop
                     engine.Runspace = runspace;
                     if (mode == "--probe")
                     {
-                        engine.AddScript("[System.Threading.Thread]::CurrentThread.ApartmentState.ToString()");
-                        var result = engine.Invoke();
-                        return !engine.HadErrors && result.Count == 1 && result[0].ToString() == "STA" ? 0 : 1;
+                        engine.Streams.Information.DataAdded += (sender, e) => engine.Streams.Information.Clear();
+                        string fixture = Path.Combine(Path.GetTempPath(), "guard-probe-" + Guid.NewGuid().ToString("N") + ".ps1");
+                        try
+                        {
+                            using (var file = new StreamWriter(new FileStream(fixture, FileMode.CreateNew, FileAccess.Write, FileShare.None)))
+                                file.Write("param([string]$Label) 1..100 | ForEach-Object { Write-Host 'probe' }; $Label; [System.Threading.Thread]::CurrentThread.ApartmentState.ToString()");
+                            engine.AddCommand(fixture).AddParameter("Label", "ProbeRan");
+                            var result = engine.Invoke();
+                            return !engine.HadErrors && engine.Streams.Information.Count == 0 &&
+                                result.Count == 2 && result[0].ToString() == "ProbeRan" && result[1].ToString() == "STA" ? 0 : 1;
+                        }
+                        finally { File.Delete(fixture); }
                     }
                     Record(log, "Starting " + mode);
+                    bool hadError = false;
                     engine.Streams.Error.DataAdded += (sender, e) =>
+                    {
+                        hadError = true;
                         Record(log, engine.Streams.Error[e.Index].ToString());
+                        engine.Streams.Error.Clear();
+                    };
                     engine.Streams.Warning.DataAdded += (sender, e) =>
+                    {
                         Record(log, engine.Streams.Warning[e.Index].ToString());
+                        engine.Streams.Warning.Clear();
+                    };
+                    engine.Streams.Information.DataAdded += (sender, e) => engine.Streams.Information.Clear();
+                    engine.Streams.Verbose.DataAdded += (sender, e) => engine.Streams.Verbose.Clear();
+                    engine.Streams.Debug.DataAdded += (sender, e) => engine.Streams.Debug.Clear();
+                    engine.Streams.Progress.DataAdded += (sender, e) => engine.Streams.Progress.Clear();
                     // The existing worker writes its own private status files.
                     // Discard pipeline output as it arrives instead of buffering it forever.
                     var output = new PSDataCollection<PSObject>();
@@ -54,7 +75,7 @@ internal static class GuardDesktop
                         engine.AddParameter("Mode", mode).AddParameter("ConfigPath", Path.Combine(folder, "rules.json"));
                     engine.Invoke<PSObject, PSObject>(null, output, null);
                     Record(log, "Ended: " + mode);
-                    return engine.HadErrors || mode != "Status" ? 1 : 0;
+                    return hadError || engine.HadErrors || mode != "Status" ? 1 : 0;
                 }
             }
         }
