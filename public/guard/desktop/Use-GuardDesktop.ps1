@@ -5,6 +5,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$migrationCmdlet = $PSCmdlet
 $folder = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'TradebookGuard'
 . (Join-Path $folder 'Install-GuardStartup.ps1')
 $owner = Get-GuardStartupIdentity
@@ -29,7 +30,7 @@ if ($mode -ceq 'Live' -and $config.ValidatedFor -cne '0.1.0') { throw 'The saved
 if ($RestoreConsole) {
     if (-not $match[0].Migrated) { Write-Host 'The original console action is already in place.'; return }
     $oldArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -File "{0}" -Mode {1} -ConfigPath "{2}"' -f $worker,$mode,$rules
-    if ($PSCmdlet.ShouldProcess('Tradebook Guard at next Windows sign-in', "Restore the original action in existing $mode mode")) {
+    if ($migrationCmdlet.ShouldProcess('Tradebook Guard at next Windows sign-in', "Restore the original action in existing $mode mode")) {
         if ((Export-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -ErrorAction Stop) -cne $definition) {
             throw 'The guard task changed during setup; it was left untouched.'
         }
@@ -45,7 +46,7 @@ if ($RestoreConsole) {
 }
 $source = (Resolve-Path -LiteralPath $LauncherPath).Path
 if ($source -ieq $launcher) { throw 'Use the separately built staging executable.' }
-if ($PSCmdlet.ShouldProcess('Tradebook Guard at next Windows sign-in', "Use the console-free launcher in existing $mode mode")) {
+if ($migrationCmdlet.ShouldProcess('Tradebook Guard at next Windows sign-in', "Use the console-free launcher in existing $mode mode")) {
     $probe = Start-Process -FilePath $source -ArgumentList '--probe' -PassThru
     if (-not $probe.WaitForExit(15000)) { $probe.Kill(); throw 'Launcher probe timed out; the task was not changed.' }
     if ($probe.ExitCode -ne 0) { throw 'Launcher probe failed; the task was not changed.' }
