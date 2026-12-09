@@ -22,7 +22,10 @@ try {
     $s=NewStatusFixture $now
     $v=Get-GuardStatusView $s $now
     CheckStatus ($v.Fresh -and $v.Ready -eq 1 -and $v.Total -eq 2 -and $v.Severity -ceq 'Warning') 'Running is distinct from partial account readiness'
-    CheckStatus ($v.Accounts[1].Loss -ceq 'P&L not ready' -and $v.Accounts[1].Remaining -ceq '--') 'Unready total cannot imply remaining protection'
+    CheckStatus ($v.Accounts[1].Loss -ceq 'Waiting for session P&L' -and $v.Accounts[1].Remaining -ceq '--') 'Unready total cannot imply remaining protection'
+    $s.Accounts[1].PnlReason='settling after an execution/position/realized change'
+    $v=Get-GuardStatusView $s $now
+    CheckStatus ($v.Accounts[1].Loss -ceq 'Waiting for stable data' -and $v.Ready -eq 1) 'Settling is distinct from a missing session value'
     CheckStatus ($v.Rules.Contains('100.75')) 'Fractional private trigger is preserved'
     CheckStatus ($v.Accounts[0].Lock -ceq 'Not checked' -and $v.Accounts[0].Detail.Contains('manual locks may exist')) 'No action record is not proof of unlocked'
     $s.Accounts[1].PnlReady=$true
@@ -45,6 +48,9 @@ try {
     }
     $s=NewStatusFixture $now; $s.Health='Stopped'; $s.Problem='Single observation ended.'
     CheckStatus ((Get-GuardStatusView $s $now).Headline -ceq 'Guard is not running') 'A finished ReportOnce cannot look continuously active'
+    $s.Health='Unavailable'; $s.Problem="Could not find file 'C:\Synthetic\feed.xml'."
+    $v=Get-GuardStatusView $s $now
+    CheckStatus ($v.Headline -ceq 'Waiting for NinjaTrader account data' -and $v.Ready -eq 0 -and $v.Summary.Contains('Neither rule')) 'Missing feed means neither rule can act'
     $s.Health='Unavailable'; $s.Problem='Synthetic read failure'
     CheckStatus ((Get-GuardStatusView $s $now).Severity -ceq 'Error') 'Fresh error report remains unavailable'
     $s=NewStatusFixture $now; $s.Accounts=@()

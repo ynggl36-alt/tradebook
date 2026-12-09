@@ -13,7 +13,7 @@ function Invoke-StatusWindowFixture {
         # This invokes the same dynamic-module callback as the real timer.
         & $refresh
         CheckStatus ($ui.Head.Text.Contains('1 of 2') -and $ui.Grid.Rows.Count -eq 2) 'Actual refresh resolves script-local renderer and shows partial readiness'
-        CheckStatus ($ui.Grid.Rows[1].Cells['Loss'].Value -ceq 'P&L not ready') 'Actual grid exposes missing account readiness'
+        CheckStatus ($ui.Grid.Rows[1].Cells['Loss'].Value -ceq 'Waiting for session P&L') 'Actual grid exposes missing account readiness'
         $before=(Get-FileHash $temp -Algorithm SHA256).Hash
         $ui.Form.Show(); [Windows.Forms.Application]::DoEvents()
         $ui.Form.Close(); [Windows.Forms.Application]::DoEvents()

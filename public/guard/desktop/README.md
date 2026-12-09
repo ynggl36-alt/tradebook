@@ -15,3 +15,13 @@ The preview requires an existing guard installation and its managed logon task. 
 To restore the old startup action, use `.\public\guard\desktop\Use-GuardDesktop.ps1 -RestoreConsole`. It preserves the mode and takes effect at the next sign-in. The old installer expects the original action.
 
 The build probe checks that the executable actually starts Windows PowerShell in its own process without loading guard configuration or opening NinjaTrader. Test next-sign-in startup on the target PC before relying on this build. The launcher does not change detection or lockout timing. Account assessment and lock execution remain in the existing worker until the separate queue/timing work in #49 is tested.
+
+## Restarting the existing guard
+
+While flat with no working orders, open Windows Task Scheduler and select
+**Task Scheduler Library → Tradebook Guard → Run** if the task is stopped.
+**Tradebook Guard Status** only opens the display. Restarting Live after your
+configured cutoff can immediately request native locks. A fresh Live report
+verifies that the controller is reporting; only accounts marked Ready are
+eligible for a new loss-triggered lock. An unverified session P&L value is
+independent of whether a position is open.
