@@ -21,8 +21,8 @@ $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.e
 $worker = Join-Path $folder 'TradebookGuard.ps1'
 $match = @(foreach ($mode in @('Observe','Live')) {
     $oldArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -File "{0}" -Mode {1} -ConfigPath "{2}"' -f $worker,$mode,$rules
-    if (Test-GuardStartupDefinition $definition $owner $psExe $oldArgs $folder $marker) { [pscustomobject]@{Mode=$mode; Migrated=$false} }
-    if (Test-GuardStartupDefinition $definition $owner $launcher $mode $folder $marker) { [pscustomobject]@{Mode=$mode; Migrated=$true} }
+    if (Test-GuardStartupDefinition $definition $owner $psExe $oldArgs $folder $marker $task) { [pscustomobject]@{Mode=$mode; Migrated=$false} }
+    if (Test-GuardStartupDefinition $definition $owner $launcher $mode $folder $marker $task) { [pscustomobject]@{Mode=$mode; Migrated=$true} }
 })
 if ($match.Count -ne 1) { throw 'The existing guard startup definition did not match; it was left untouched.' }
 $mode = $match[0].Mode
@@ -37,7 +37,8 @@ if ($RestoreConsole) {
         $action = New-ScheduledTaskAction -Execute $psExe -Argument $oldArgs -WorkingDirectory $folder
         $null = Set-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Action $action -ErrorAction Stop
         $updated = Export-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -ErrorAction Stop
-        if (-not (Test-GuardStartupDefinition $updated $owner $psExe $oldArgs $folder $marker)) {
+        $updatedTask = Get-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -ErrorAction Stop
+        if (-not (Test-GuardStartupDefinition $updated $owner $psExe $oldArgs $folder $marker $updatedTask)) {
             throw 'The restored definition could not be verified. Check Task Scheduler before relying on next sign-in.'
         }
         Write-Host 'Original action restored for the next sign-in. No task was started or stopped.'
@@ -67,7 +68,8 @@ if ($migrationCmdlet.ShouldProcess('Tradebook Guard at next Windows sign-in', "U
         $action = New-ScheduledTaskAction -Execute $launcher -Argument $mode -WorkingDirectory $folder
         $null = Set-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Action $action -ErrorAction Stop
         $updated = Export-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -ErrorAction Stop
-        if (-not (Test-GuardStartupDefinition $updated $owner $launcher $mode $folder $marker)) {
+        $updatedTask = Get-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -ErrorAction Stop
+        if (-not (Test-GuardStartupDefinition $updated $owner $launcher $mode $folder $marker $updatedTask)) {
             throw 'The task was updated but its new definition could not be verified. Check Task Scheduler before relying on next sign-in.'
         }
     }

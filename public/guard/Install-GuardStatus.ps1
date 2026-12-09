@@ -19,7 +19,7 @@ function Install-TradebookGuardStatus {
     $matches=@(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskPath -ceq $taskPath -and $_.TaskName -ceq $taskName })
     if ($matches.Count -gt 1) { throw 'Ambiguous viewer task identity.' }
     $existing=if ($matches.Count) { $matches[0] } else { $null }
-    if ($existing -and -not (Test-GuardStartupDefinition (Export-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction Stop) $owner $program $arguments $folder $marker)) {
+    if ($existing -and -not (Test-GuardStartupDefinition (Export-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction Stop) $owner $program $arguments $folder $marker $existing)) {
         throw 'An existing viewer task has a different definition; it was left untouched.'
     }
     if (-not $existing) {

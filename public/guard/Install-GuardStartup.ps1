@@ -21,7 +21,15 @@ function Get-GuardStartupIdentity {
     }
     [pscustomobject]@{ Sid=$identity.User.Value; Name=$identity.Name }
 }
-function Test-GuardStartupDefinition([string]$Text, $Owner, [string]$Program, [string]$Arguments, [string]$Folder, [string]$Marker) {
+function Resolve-GuardLogonSid([string]$UserId) {
+    if (-not $UserId -or $UserId -match '^S-1-') { return $UserId }
+    try {
+        return [Security.Principal.NTAccount]::new($UserId).Translate([Security.Principal.SecurityIdentifier]).Value
+    } catch [Security.Principal.IdentityNotMappedException] {
+        return ''
+    }
+}
+function Test-GuardStartupDefinition([string]$Text, $Owner, [string]$Program, [string]$Arguments, [string]$Folder, [string]$Marker, $ScheduledTask) {
     $settings = [Xml.XmlReaderSettings]::new()
     $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit; $settings.XmlResolver = $null
     $settings.MaxCharactersInDocument = 1048576
@@ -42,14 +50,19 @@ function Test-GuardStartupDefinition([string]$Text, $Owner, [string]$Program, [s
     # Registered XML preserves the principal SID even when CIM display names lose their domain.
     if (@($xml.SelectNodes('/t:Task/t:Principals/t:Principal', $ns)).Count -ne 1 -or
         (& $value 'Principals/t:Principal/t:UserId') -cne $Owner.Sid -or
-        (& $value 'Principals/t:Principal/t:LogonType') -cne 'InteractiveToken' -or
-        (& $value 'Principals/t:Principal/t:RunLevel') -cne 'LeastPrivilege') { return $false }
+        (& $value 'Principals/t:Principal/t:LogonType') -cne 'InteractiveToken') { return $false }
+    $runLevel = & $value 'Principals/t:Principal/t:RunLevel'
+    if (-not $runLevel) {
+        # Windows exports can omit least privilege. Confirm it with the live Scheduler readback.
+        if (-not $ScheduledTask -or -not $ScheduledTask.Principal -or
+            [string]$ScheduledTask.Principal.RunLevel -ine 'Limited') { return $false }
+    } elseif ($runLevel -cne 'LeastPrivilege') { return $false }
     if (@($xml.SelectNodes('/t:Task/t:Actions/*', $ns)).Count -ne 1 -or
         (& $value 'Actions/t:Exec/t:Command') -ine $Program -or
         (& $value 'Actions/t:Exec/t:Arguments') -cne $Arguments -or
         (& $value 'Actions/t:Exec/t:WorkingDirectory') -ine $Folder) { return $false }
     if (@($xml.SelectNodes('/t:Task/t:Triggers/*', $ns)).Count -ne 1 -or
-        (& $value 'Triggers/t:LogonTrigger/t:UserId') -cne $Owner.Sid) { return $false }
+        (Resolve-GuardLogonSid (& $value 'Triggers/t:LogonTrigger/t:UserId')) -cne $Owner.Sid) { return $false }
     if (@($xml.SelectNodes('/t:Task/t:Triggers/t:LogonTrigger/t:Repetition', $ns)).Count) { return $false }
     foreach ($path in @('Triggers/t:LogonTrigger/t:Enabled','Settings/t:Enabled','Settings/t:AllowStartOnDemand')) {
         $enabled = & $value $path
@@ -143,7 +156,7 @@ function Install-TradebookGuardStartup {
     $existing = if ($matches.Count) { $matches[0] } else { $null }
     if ($existing) {
         $definition = Export-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction Stop
-        if (-not (Test-GuardStartupDefinition $definition $owner $program $arguments $folder $marker)) {
+        if (-not (Test-GuardStartupDefinition $definition $owner $program $arguments $folder $marker $existing)) {
             throw 'An existing task has a different owner, mode or definition. It was left untouched; do not overwrite it blindly.'
         }
     }

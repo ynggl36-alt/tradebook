@@ -2,6 +2,8 @@
 
 ## Local lockout helper validation build (2026-12-01)
 
+- Windows task migration compatibility (#49): accept a named sign-in trigger only if Windows resolves it to the current user SID. When the task export omits RunLevel, require Limited in the live Task Scheduler readback; explicitly elevated definitions continue to fail. No controller policy or mode changes.
+
 - Guard desktop status follow-up (#49): missing NinjaTrader feed, stale/stopped controller and per-account session P&L verification show distinct messages. The desktop README explains how to relaunch the existing controller via Task Scheduler; the status window remains read-only. No lockout or readiness rules changed.
 
 - Desktop launcher preview (#49): Windows-subsystem executable hosts the existing worker in a Windows PowerShell runspace without a terminal. The optional task migration changes only the known controller task action, preserving the selected mode and deferring startup to the next sign-in. Policy, monitoring and native action behavior are unchanged. See the desktop README for build and validation limits.
