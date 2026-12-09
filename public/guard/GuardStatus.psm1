@@ -75,7 +75,11 @@ function Get-GuardStatusView($Snapshot, [datetime]$Now = [datetime]::UtcNow, [st
         Severity='Error'; Headline='Guard status unavailable'; Summary='No fresh controller report. Loss protection is not confirmed.'
         Mode='Unknown'; Fresh=$false; DataFresh=$false; Ready=0; Locked=0; Total=0; Rules=''; Age=''; Accounts=@(); Recent=@()
     }
-    if ($ReadError) { $view.Summary=$ReadError; return $view }
+    if ($ReadError) {
+        $view.Summary='No readable guard report. Check the Tradebook Guard task in Windows Task Scheduler.'
+        $view.Age=$ReadError
+        return $view
+    }
     try {
         $s=$Snapshot
         if ($null -eq $s -or $s.Schema -ne 1 -or $s.Mode -cnotin @('Live','Observe') -or
@@ -90,12 +94,24 @@ function Get-GuardStatusView($Snapshot, [datetime]$Now = [datetime]::UtcNow, [st
         })
         if ($age -gt 8) {
             $view.Headline='Guard stopped reporting'
-            $view.Summary='The last report is stale. Check the controller; its previous Live status is not proof of protection.'
+            $view.Summary='The report is stale. Protection is unverified. Check the Tradebook Guard task in Windows Task Scheduler.'
             return $view
         }
         $view.Fresh=$true
-        if ($s.Health -ceq 'Stopped') { $view.Headline='Guard is not running'; $view.Summary=[string]$s.Problem; return $view }
-        if ($s.Health -ceq 'Unavailable') { $view.Headline='Guard reporting a problem'; $view.Summary=[string]$s.Problem; return $view }
+        if ($s.Health -ceq 'Stopped') {
+            $view.Headline='Guard is not running'
+            $view.Summary='Automatic locks are off. To restart, use Tradebook Guard in Windows Task Scheduler.'
+            return $view
+        }
+        if ($s.Health -ceq 'Unavailable') {
+            $view.Headline='Guard reporting a problem'
+            $view.Summary=[string]$s.Problem
+            if ($s.Problem -match '(?is)could not find (?:file|a part of the path).*feed\.xml') {
+                $view.Headline='Waiting for NinjaTrader account data'
+                $view.Summary='The guard is running, but its NinjaTrader feed is missing. Neither rule can send new locks. Open NinjaTrader and check its Guard monitor if this persists.'
+            }
+            return $view
+        }
         $feedAt=Get-GuardStatusDate $s.FeedUtc; $assessed=Get-GuardStatusDate $s.AssessedUtc
         $feedAge=($Now.ToUniversalTime()-$feedAt).TotalSeconds; $assessmentAge=($Now.ToUniversalTime()-$assessed).TotalSeconds
         if ($feedAge -lt -2 -or $assessmentAge -lt -2) { throw 'Account report time is ahead of this computer.' }
@@ -117,9 +133,14 @@ function Get-GuardStatusView($Snapshot, [datetime]$Now = [datetime]::UtcNow, [st
                 $net=[decimal]$r.ReportedNet
             }
             $ready=$view.DataFresh -and $r.Connected -and $r.PnlReady -and $knownNet -and $s.Mode -ceq 'Live' -and $s.CanAct
+            $reason=[string]$r.PnlReason
             $loss=if ($ready) { 'Ready' } elseif (-not $view.DataFresh) { 'Data delayed' }
                 elseif (-not $r.Connected) { 'Disconnected' } elseif ($s.Mode -ceq 'Observe') { 'Observation only' }
-                elseif (-not $s.CanAct) { 'New locks unavailable' } else { 'P&L not ready' }
+                elseif (-not $s.CanAct) { 'New locks unavailable' }
+                elseif ($reason -ceq 'waiting for a native realized update in this session') { 'Waiting for session P&L' }
+                elseif ($reason -match '^settling|position/P&L transition|waiting for a new account sample') { 'Waiting for stable data' }
+                elseif ($reason -match '^floating P&L has no fresh') { 'Waiting for open P&L' }
+                else { 'P&L unavailable' }
             $netText='Unavailable'; $remaining='--'
             if ($knownNet -and $view.DataFresh) {
                 $netText=$net.ToString('C2',$culture)
@@ -153,7 +174,9 @@ function Get-GuardStatusView($Snapshot, [datetime]$Now = [datetime]::UtcNow, [st
                     default { 'Handled for session' }
                 }
             }
-            $reason=[string]$r.PnlReason
+            if ($loss -ceq 'Waiting for session P&L') {
+                $reason='NinjaTrader has not provided a realized P&L update the guard can verify for this session. A displayed balance or being flat does not establish readiness.'
+            }
             if (-not $view.DataFresh) { $reason='Account data is stale; readiness cannot be confirmed.' }
             $details=$reason
             if ($detail) { $details+=' | '+$detail }
@@ -174,7 +197,7 @@ function Get-GuardStatusView($Snapshot, [datetime]$Now = [datetime]::UtcNow, [st
         elseif (-not $s.CanAct) { $view.Summary='Controller is running. The exchange calendar/session does not currently permit new lock requests.' }
         elseif ([int]$s.ActionFailures -gt 0) { $view.Severity='Error'; $view.Summary='A native lock attempt failed or has an unconfirmed result. Inspect account details and recent actions.' }
         elseif ([int]$s.Unconfirmed -gt 0 -or @($view.Accounts | Where-Object Attention).Count) { $view.Summary='A saved lock attempt has a pending or unconfirmed outcome. Inspect account details and recent actions.' }
-        elseif (($view.Ready+$view.Locked) -lt $view.Total) { $view.Summary='Controller is running. Some accounts are unready or already handled for this session; inspect their rows. The time rule is independent of P&L readiness.' }
+        elseif (($view.Ready+$view.Locked) -lt $view.Total) { $view.Summary='Guard is running. Only rows marked Ready are eligible for a new loss lock. The time cutoff does not require P&L readiness.' }
         else { $view.Severity='Good'; $view.Summary='Controller is reporting. Each displayed account is loss-ready or has a confirmed native lock record whose dated expiry is still ahead.' }
         return $view
     } catch {

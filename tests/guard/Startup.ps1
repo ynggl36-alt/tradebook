@@ -56,7 +56,7 @@ function SetMatchingTask([string]$State='Running') {
         '<Actions Context="Author"><Exec><Command>' + (& $escape $program) + '</Command><Arguments>' + (& $escape $args) + '</Arguments><WorkingDirectory>' + (& $escape $folder) + '</WorkingDirectory></Exec></Actions>' +
         '<Settings><Enabled>true</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><RestartOnFailure><Count>3</Count><Interval>PT1M</Interval></RestartOnFailure></Settings></Task>'
     # CIM presentation can omit the domain; ownership must come from exported XML.
-    $script:existingTasks=@([pscustomobject]@{ TaskPath='\'; TaskName='Tradebook Guard'; State=$State; Principal=[pscustomobject]@{UserId='Trader'} })
+    $script:existingTasks=@([pscustomobject]@{ TaskPath='\'; TaskName='Tradebook Guard'; State=$State; Principal=[pscustomobject]@{UserId='Trader';RunLevel='Limited'} })
 }
 function New-ProducerReport([string]$ReportMode) {
     $Mode=$ReportMode
@@ -119,6 +119,22 @@ try {
     $StartNow=$true
     Install-TradebookGuardStartup
     CheckStartup ($script:registered -eq 0 -and $script:statusChecks -eq 1) 'Omitted documented schema defaults are compatible'
+    # Windows may export the logon trigger as an account name and omit RunLevel.
+    function Resolve-GuardLogonSid([string]$UserId) {
+        if ($UserId -ieq 'EXAMPLE\Trader') { return 'S-1-5-21-111-222-333-1001' }
+        if ($UserId -match '^S-1-') { return $UserId }
+        return ''
+    }
+    ResetStartup; SetMatchingTask
+    $script:definition=$script:definition.Replace('<LogonTrigger><UserId>S-1-5-21-111-222-333-1001','<LogonTrigger><UserId>EXAMPLE\Trader').Replace('<RunLevel>LeastPrivilege</RunLevel>','')
+    $StartNow=$true
+    Install-TradebookGuardStartup
+    CheckStartup ($script:registered -eq 0 -and $script:statusChecks -eq 1) 'Equivalent named logon trigger with confirmed Limited readback matches'
+    $script:existingTasks[0].Principal.RunLevel='Highest'
+    CheckStartup (RejectStartup { Install-TradebookGuardStartup }) 'Omitted XML RunLevel with elevated readback is rejected'
+    $script:existingTasks[0].Principal.RunLevel='Limited'
+    $script:definition=$script:definition.Replace('EXAMPLE\Trader','EXAMPLE\Unmapped')
+    CheckStartup (RejectStartup { Install-TradebookGuardStartup }) 'Unmapped logon name is rejected'
     ResetStartup; $script:raceFailure=$true
     CheckStartup (RejectStartup { Install-TradebookGuardStartup }) 'A registration collision propagates safely'
     CheckStartup ($script:registered -eq 0) 'A concurrent task is not forcibly overwritten'

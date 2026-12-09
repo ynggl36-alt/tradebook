@@ -32,6 +32,17 @@ jobs:
       - name: Synthetic local lockout helper checks
         shell: powershell
         run: ./tests/guard/Run.ps1
+      - name: Build and probe console-free guard launcher
+        shell: powershell
+        run: |
+          $null = New-Item -ItemType Directory -Path test-results -Force
+          ./public/guard/desktop/Build-GuardDesktop.ps1 -OutputFolder test-results
+      - name: Console-free launcher preview executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: guard-desktop-preview
+          path: test-results/TradebookGuardDesktop.exe
+          if-no-files-found: error
       - name: Synthetic status window preview
         uses: actions/upload-artifact@v4
         with:
